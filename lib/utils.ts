@@ -6,11 +6,12 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function formatCOP(amount: number): string {
+  const pesos = amount >= 1000000 ? Math.round(amount / 100) : Math.round(amount);
   return new Intl.NumberFormat("es-CO", {
     style: "currency",
     currency: "COP",
     maximumFractionDigits: 0,
-  }).format(amount);
+  }).format(pesos);
 }
 
 export function formatDate(d: Date | string): string {
@@ -56,3 +57,27 @@ export function normalizeWhatsAppUrl(phone: string | null | undefined, text?: st
     ? `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`
     : `https://wa.me/${fullPhone}`;
 }
+
+let activeScrollLocks = 0;
+
+/**
+ * Ref-counted body scroll lock so transitioning directly from a modal or mobile menu
+ * into the bag drawer never leaves document.body.style.overflow stuck at "hidden".
+ */
+export function lockBodyScroll(): () => void {
+  if (typeof document === "undefined") return () => {};
+  activeScrollLocks += 1;
+  if (activeScrollLocks === 1) {
+    document.body.style.overflow = "hidden";
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+    if (activeScrollLocks === 0) {
+      document.body.style.overflow = "";
+    }
+  };
+}
+

@@ -1,39 +1,65 @@
-import type { Metadata } from "next";
-import { Inter, Playfair_Display, Caveat_Brush, Geist, Instrument_Serif } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Playfair_Display, Plus_Jakarta_Sans, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
+import { BagProvider } from "@/components/bag-context";
+import { BRAND_META } from "@/lib/brand-data";
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
-const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-display", display: "swap" });
-const caveatBrush = Caveat_Brush({ subsets: ["latin"], weight: "400", variable: "--font-brush", display: "swap" });
-const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "swap" });
-const instrumentSerif = Instrument_Serif({
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#191511",
+};
+
+const playfairDisplay = Playfair_Display({
   subsets: ["latin"],
-  weight: "400",
   style: ["normal", "italic"],
-  variable: "--font-instrument-serif",
+  variable: "--font-display",
+  display: "swap",
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const ibmPlexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-mono",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Zealebraacrochet",
-  description: "Prendas caladas y bolsos tejidos a mano en hilo 100% algodón colombiano",
+  title: "Zealebraacrochet — Tejido a Mano en Algodón Colombiano",
+  description:
+    "Prendas caladas, tote bags con granny squares y bolsos tejidos a mano en hilo 100% algodón colombiano desde Santiago de Cali.",
+  openGraph: {
+    title: "Zealebraacrochet — Tejido a Mano en Algodón Colombiano",
+    description:
+      "Prendas caladas, tote bags con granny squares y bolsos tejidos a mano en hilo 100% algodón colombiano desde Santiago de Cali.",
+    type: "website",
+  },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html
       lang="es"
       className={cn(
-        inter.variable,
-        playfair.variable,
-        caveatBrush.variable,
-        geist.variable,
-        instrumentSerif.variable
+        playfairDisplay.variable,
+        plusJakartaSans.variable,
+        ibmPlexMono.variable
       )}
     >
       <body className="min-h-screen bg-background font-sans text-foreground antialiased">
-        {children}
+        <BagProvider meta={BRAND_META}>{children}</BagProvider>
       </body>
     </html>
   );

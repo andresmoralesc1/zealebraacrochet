@@ -1,17 +1,15 @@
-// Shared layout pieces for tenant member sites (BASIC / PLUS / PREMIUM).
-// Editorial header & localized multi-column footer with clean unboxed typography.
+"use client";
 
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import {
-  MessageCircle,
-  MapPin,
-  Heart,
-  Instagram,
-  Mail,
-} from "lucide-react";
-import { cn, normalizeWhatsAppUrl } from "@/lib/utils";
-import { AfroBellaScrollProgress } from "@/components/ui/afrobella-micro-interactions";
-import { TenantMobileMenu } from "./client-interactions";
+import { usePathname } from "next/navigation";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Menu, X, ShoppingBag, Instagram, MessageCircle, Mail } from "lucide-react";
+import { cn, lockBodyScroll, normalizeWhatsAppUrl } from "@/lib/utils";
+import { useBag } from "@/components/bag-context";
+import { CrochetStitchDivider } from "@/components/crochet-motifs";
+import { AtelierScrollThread, ATELIER_EASE } from "@/components/atelier-motion";
+import { WOOL_TEXTURE_ESPRESSO } from "@/lib/brand-data";
 
 export type TenantMeta = {
   title: string;
@@ -65,50 +63,6 @@ export function extractTiktokHandle(raw: unknown): string | null {
   return clean && clean.toLowerCase() !== "no" ? clean : null;
 }
 
-export function TenantAvatar({
-  meta,
-  size = "lg",
-  className = "",
-}: {
-  meta: TenantMeta;
-  size?: "sm" | "md" | "lg";
-  className?: string;
-}) {
-  const sizeClasses =
-    size === "sm"
-      ? "h-9 w-9 text-xs"
-      : size === "md"
-      ? "h-11 w-11 text-sm"
-      : "h-24 w-24 sm:h-28 sm:w-28 text-3xl sm:text-4xl";
-
-  if (meta.avatarUrl) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={meta.avatarUrl}
-        alt={meta.title}
-        className={cn(
-          sizeClasses,
-          "rounded-full object-cover shadow-sm ring-1 ring-stone-900/10 dark:ring-stone-100/10",
-          className
-        )}
-      />
-    );
-  }
-  return (
-    <div
-      className={cn(
-        "flex items-center justify-center rounded-full bg-gradient-to-br from-amber-400 via-amber-500 to-amber-600 font-display font-bold text-white shadow-inner select-none",
-        sizeClasses,
-        className
-      )}
-      aria-hidden
-    >
-      {meta.title[0]?.toUpperCase() || "C"}
-    </div>
-  );
-}
-
 export function whatsappLinkFor(
   meta: TenantMeta,
   opts: { greeting?: boolean; customMessage?: string } = {}
@@ -117,377 +71,434 @@ export function whatsappLinkFor(
   const greeting =
     opts.customMessage ||
     (opts.greeting
-      ? `¡Hola ${meta.title}! Vi tu vitrina en El Gato Colectivo y me gustaría consultar información sobre tus creaciones.`
+      ? `¡Hola ${meta.title}! Vi tu vitrina artesanal y me gustaría consultar información sobre tus tejidos a crochet.`
       : undefined);
   return normalizeWhatsAppUrl(meta.whatsappPhone, greeting);
 }
 
 /**
- * Clean editorial tenant header with underline micro-interactions and zero enclosed badge clutter.
+ * Modern Architectural Editorial Header — strict 3-zone contract:
+ * [Brand wordmark, one line] — [4 single-line nav links] — [1 primary action]
+ *
+ * Adapts gracefully:
+ * - Over the full-bleed crochet hero on `/`: transparent top overlay with measured scrim
+ * - On scroll or on light inner pages: crisp floating architectural bar with smooth elevation
  */
 export function TenantSiteHeader({
   meta,
   nav,
-  currentPath = "/",
+  currentPath,
+  overlayHero = false,
 }: {
   meta: TenantMeta;
   nav?: NavItem[];
   currentPath?: string;
+  overlayHero?: boolean;
 }) {
-  const waUrl = whatsappLinkFor(meta, { greeting: true });
-  const igHandle = extractInstagramHandle(meta.briefAnswers?.redes?.instagram);
-  const igUrl = igHandle ? `https://instagram.com/${igHandle}` : null;
+  const pathname = usePathname();
+  const activePath = currentPath ?? pathname ?? "/";
   const effectiveNav = nav && nav.length > 0 ? nav : getDefaultTenantNav(meta);
   const homeHref = getTenantBasePath(meta) || "/";
-  const isAfroBella = meta.subdomain?.toLowerCase() === "afrobella";
-  const creador = (meta.briefAnswers?.creador as string) || null;
+  const { totalCount, openBag } = useBag();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
 
-  if (isAfroBella) {
-    return (
-      <header className="sticky top-0 z-50 px-3 sm:px-6 pt-3 pb-1 pointer-events-none">
-        <div className="pointer-events-auto mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 rounded-full border border-[#E8D5CE]/90 bg-[#FAF5EF]/82 px-3.5 sm:px-5 text-[#381D23] backdrop-blur-xl shadow-[0_10px_30px_-10px_rgba(56,29,35,0.14)]">
-          {/* Brand Lockup */}
-          <Link
-            href={homeHref}
-            className="group flex items-center gap-2.5 min-w-0 rounded-full py-1 pr-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3324E]/40"
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeDrawerRef = useRef<HTMLButtonElement | null>(null);
+  const skipFocusRestoreRef = useRef(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 36);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  // Body scroll lock, Escape dismissal, and focus management for mobile drawer
+  useEffect(() => {
+    if (!mobileOpen) return;
+    skipFocusRestoreRef.current = false;
+    const unlockScroll = lockBodyScroll();
+    closeDrawerRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      unlockScroll();
+      window.removeEventListener("keydown", onKeyDown);
+      if (!skipFocusRestoreRef.current) {
+        menuTriggerRef.current?.focus?.();
+      }
+    };
+  }, [mobileOpen]);
+
+  const isHeroTransparent = overlayHero && !scrolled;
+
+  return (
+    <>
+      <header
+        data-scrolled={scrolled}
+        data-hero-overlay={isHeroTransparent}
+        className={cn(
+          overlayHero ? "fixed inset-x-0 top-0" : "sticky top-0",
+          "z-40 w-full transition-[padding] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
+          scrolled ? "px-3 pt-3 sm:px-6" : "px-0 pt-0"
+        )}
+      >
+        {/* Subtle measured top scrim only when resting over dark macro hero photography */}
+        {isHeroTransparent && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#14110E]/75 via-[#14110E]/32 to-transparent"
+          />
+        )}
+
+        <div
+          className={cn(
+            "relative mx-auto flex items-center justify-between gap-3 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] md:gap-8",
+            scrolled
+              ? "h-14 max-w-5xl rounded-full border border-[#DFD8CC] bg-[#FAF8F4] px-3.5 text-[#191613] shadow-[0_14px_38px_-14px_rgba(20,17,14,0.18)] sm:px-6"
+              : isHeroTransparent
+                ? "h-[68px] sm:h-[72px] max-w-6xl border-b border-white/12 bg-transparent px-4 text-[#FCF9F4] sm:px-6 lg:px-8"
+                : "h-[68px] max-w-full border-b border-[#E6E0D5] bg-[#FAF8F4] px-4 text-[#191613] sm:px-6 lg:px-8"
+          )}
+        >
+          <div
+            className={cn(
+              "mx-auto flex w-full items-center justify-between gap-3 md:gap-8",
+              !scrolled && !isHeroTransparent && "max-w-6xl"
+            )}
           >
-            <TenantAvatar
-              meta={meta}
-              size="sm"
-              className="h-8 w-8 sm:h-9 sm:w-9 ring-1 ring-[#E8D5CE] transition-transform duration-300 group-hover:scale-105 shrink-0"
-            />
-            <div className="flex items-baseline gap-2 min-w-0">
-              <span className="font-display text-[15px] sm:text-base font-bold tracking-tight text-[#381D23] group-hover:text-[#A3324E] truncate transition-colors">
-                {meta.title}
-              </span>
-              <span className="hidden sm:inline-block text-[10px] font-mono uppercase tracking-widest text-[#A3324E]/80 font-semibold">
-                {meta.ciudad || "Cali"}
-              </span>
-            </div>
-          </Link>
+            {/* Zone 1: Single-line Brand Wordmark */}
+            <Link
+              href={homeHref}
+              className={cn(
+                "min-w-0 max-w-[175px] truncate sm:max-w-none shrink-0 whitespace-nowrap font-display font-medium tracking-[-0.025em] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2",
+                scrolled ? "text-[17px] sm:text-xl" : "text-[18px] sm:text-[22px]",
+                isHeroTransparent
+                  ? "text-[#FCF9F4] hover:text-[#F3D8AD] focus-visible:ring-[#F3D8AD]"
+                  : "text-[#191613] hover:text-[#8A561D] focus-visible:ring-[#8A561D]"
+              )}
+            >
+              {meta.title}
+            </Link>
 
-          {/* Center Segmented Nav Rail */}
-          {effectiveNav.length > 0 && (
+            {/* Zone 2: 4 Clean Single-Line Text Nav Links with Sliding Thread Indicator */}
             <nav
-              className="hidden md:flex items-center gap-0.5 rounded-full bg-[#F2E6DF]/80 p-1 border border-[#E8D5CE]/60"
-              aria-label="Navegación del taller"
+              aria-label="Navegación principal"
+              className="hidden items-center gap-8 md:flex"
             >
               {effectiveNav.map((item) => {
-                const active =
-                  currentPath === item.href ||
-                  (item.href !== "/" && item.href !== homeHref && currentPath.startsWith(item.href));
+                const isActive =
+                  item.href === "/" || item.href === homeHref
+                    ? activePath === "/" || activePath === homeHref
+                    : activePath.startsWith(item.href);
+
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    data-active={active}
+                    data-active={isActive}
+                    aria-current={isActive ? "page" : undefined}
                     className={cn(
-                      "px-3.5 py-1.5 rounded-full text-xs transition-all duration-200 hover:-translate-y-[0.5px] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3324E]/40",
-                      active
-                        ? "bg-white text-[#381D23] font-semibold shadow-2xs"
-                        : "text-[#5E484E] hover:text-[#381D23] font-medium"
+                      "group relative py-2 text-[13.5px] tracking-[0.01em] transition-colors duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2",
+                      isHeroTransparent
+                        ? cn(
+                            "focus-visible:ring-[#F3D8AD]",
+                            isActive
+                              ? "font-semibold text-[#FCF9F4]"
+                              : "font-medium text-[#EAE2D6]/85 hover:text-[#FCF9F4]"
+                          )
+                        : cn(
+                            "focus-visible:ring-[#8A561D]",
+                            isActive
+                              ? "font-semibold text-[#191613]"
+                              : "font-medium text-[#524C45] hover:text-[#191613]"
+                          )
                     )}
-                    aria-current={active ? "page" : undefined}
                   >
-                    {item.label}
+                    <span>{item.label}</span>
+
+                    {/* Hover underline when inactive */}
+                    {!isActive && (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "pointer-events-none absolute inset-x-0 bottom-0.5 h-[1.5px] origin-right scale-x-0 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:origin-left group-hover:scale-x-100",
+                          isHeroTransparent ? "bg-[#F3D8AD]/80" : "bg-[#8A561D]/70"
+                        )}
+                      />
+                    )}
+
+                    {/* Active sliding indicator */}
+                    {isActive && (
+                      <motion.span
+                        layoutId="atelier-active-nav-thread"
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0 }
+                            : { type: "spring", stiffness: 420, damping: 34 }
+                        }
+                        aria-hidden="true"
+                        className={cn(
+                          "pointer-events-none absolute inset-x-0 bottom-0.5 h-[1.5px]",
+                          isHeroTransparent ? "bg-[#F3D8AD]" : "bg-[#8A561D]"
+                        )}
+                      />
+                    )}
                   </Link>
                 );
               })}
             </nav>
-          )}
 
-          {/* Right Actions */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {igUrl && (
-              <a
-                href={igUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`Instagram de ${meta.title}`}
-                className="hidden sm:inline-flex items-center justify-center h-10 w-10 rounded-full text-[#5E484E] hover:text-[#A3324E] hover:bg-[#E8D5CE]/40 transition-colors"
+            {/* Zone 3: 1 Primary Action (+ Mobile Nav Drawer Trigger on small screens) */}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <motion.button
+                type="button"
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                transition={{ duration: 0.12 }}
+                onClick={openBag}
+                aria-label={`Abrir bolsa de encargos (${totalCount} piezas)`}
+                className={cn(
+                  "group inline-flex min-h-[44px] sm:min-h-[40px] shrink-0 items-center justify-center gap-1.5 sm:gap-2 rounded-full px-3 sm:px-4 py-2 text-xs font-semibold transition-colors duration-200 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2",
+                  scrolled
+                    ? "bg-[#191613] text-[#F7F5F0] hover:bg-[#8A561D] focus-visible:ring-[#8A561D]"
+                    : isHeroTransparent
+                      ? "bg-[#FCF9F4] text-[#171310] shadow-[0_8px_24px_-8px_rgba(0,0,0,0.45)] hover:bg-[#F3D8AD] focus-visible:ring-[#F3D8AD]"
+                      : "bg-[#191613] text-[#F7F5F0] hover:bg-[#8A561D] focus-visible:ring-[#8A561D]"
+                )}
               >
-                <Instagram className="h-4 w-4" />
-              </a>
-            )}
+                <ShoppingBag className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover:-rotate-6" />
+                <span>
+                  <span className="hidden sm:inline">Mi </span>Bolsa
+                </span>
+                {totalCount > 0 && (
+                  <motion.span
+                    key={totalCount}
+                    initial={prefersReducedMotion ? false : { scale: 0.65, opacity: 0.6 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={{ type: "spring", stiffness: 520, damping: 24 }}
+                    className={cn(
+                      "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 font-mono text-[11px] font-semibold tabular-nums",
+                      isHeroTransparent
+                        ? "bg-[#191613] text-[#FCF9F4]"
+                        : "bg-[#F3D8AD] text-[#191613]"
+                    )}
+                  >
+                    {totalCount}
+                  </motion.span>
+                )}
+              </motion.button>
 
-            {waUrl && (
-              <a
-                href={waUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#A3324E] to-[#88243D] hover:brightness-110 hover:-translate-y-[0.5px] text-white px-4 min-h-[42px] text-xs font-semibold shadow-sm shadow-[#A3324E]/25 transition-all active:scale-95"
+              <motion.button
+                ref={menuTriggerRef}
+                type="button"
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                transition={{ duration: 0.12 }}
+                onClick={() => setMobileOpen((v) => !v)}
+                aria-label={mobileOpen ? "Cerrar menú" : "Abrir menú de navegación"}
+                aria-expanded={mobileOpen}
+                className={cn(
+                  "inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 md:hidden",
+                  isHeroTransparent
+                    ? "border-white/25 bg-[#14110E]/35 text-[#FCF9F4] hover:border-white/50 hover:bg-[#14110E]/55 focus-visible:ring-[#F3D8AD]"
+                    : "border-[#DDD6CA] bg-white/80 text-[#191613] hover:bg-[#EFECE5] focus-visible:ring-[#8A561D]"
+                )}
               >
-                <MessageCircle className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:rotate-12" />
-                <span>Asesoría</span>
-              </a>
-            )}
-
-            <TenantMobileMenu
-              nav={effectiveNav}
-              currentPath={currentPath}
-              homeHref={homeHref}
-              igUrl={igUrl}
-              igHandle={igHandle}
-            />
+                {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              </motion.button>
+            </div>
           </div>
         </div>
       </header>
-    );
-  }
 
-  return (
-    <header
-      className={cn(
-        "sticky top-0 z-50 transition-colors backdrop-blur-md",
-        isAfroBella
-          ? "border-b border-rose-200/90 bg-[#FFF5EE]/92 text-[#2D181D]"
-          : "border-b border-stone-200/80 bg-[#FAF7F2]/92 text-stone-900 dark:border-stone-800/80 dark:bg-stone-950/92 dark:text-stone-100"
-      )}
-    >
-      <div className="container flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-        {/* Modern Localized Brand Lockup with live workshop status dot */}
-        <Link
-          href={homeHref}
-          className="group flex items-center gap-3 min-w-0 rounded-xl p-1 -ml-1 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-        >
-          <div className="relative shrink-0">
-            <TenantAvatar
-              meta={meta}
-              size="sm"
-              className={cn(
-                "transition-transform duration-300 group-hover:scale-105 group-hover:rotate-1 shrink-0",
-                isAfroBella
-                  ? "ring-2 ring-rose-400/80 shadow-[0_0_12px_rgba(244,114,182,0.3)]"
-                  : "ring-1 ring-stone-300/80 dark:ring-stone-700"
-              )}
-            />
-            {/* Live active dot */}
-            <span
-              className="absolute -bottom-0.5 -right-0.5 flex h-2.5 w-2.5"
-              title="Taller artesanal abierto en Santiago de Cali"
-            >
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 border-2 border-white dark:border-stone-900" />
-            </span>
-          </div>
-
-          <div className="flex flex-col min-w-0">
-            <span
-              className={cn(
-                "font-display text-base font-bold tracking-tight truncate transition-colors",
-                isAfroBella
-                  ? "text-[#281318] group-hover:text-rose-700"
-                  : "text-stone-950 dark:text-stone-50 group-hover:text-amber-800 dark:group-hover:text-amber-400"
-              )}
-            >
-              {meta.title}
-            </span>
-            <span
-              className={cn(
-                "flex items-center gap-1.5 text-[11px] font-medium truncate",
-                isAfroBella ? "text-rose-800/80 font-mono" : "text-stone-500 dark:text-stone-400"
-              )}
-            >
-              <MapPin className="h-3 w-3 text-rose-500 shrink-0" />
-              <span>{meta.ciudad || "Santiago de Cali"}</span>
-              {creador && <span className="opacity-80">· Taller de {creador}</span>}
-            </span>
-          </div>
-        </Link>
-
-        {/* Center / Desktop Navigation with refined pill & micro-interaction transitions */}
-        {effectiveNav.length > 0 && (
-          <nav className="hidden items-center gap-1.5 md:flex" aria-label="Navegación del taller">
-            {effectiveNav.map((item) => {
-              const active =
-                currentPath === item.href ||
-                (item.href !== "/" && item.href !== homeHref && currentPath.startsWith(item.href));
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  data-active={active}
-                  className={cn(
-                    "px-3.5 py-1.5 text-xs font-semibold rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2",
-                    isAfroBella
-                      ? active
-                        ? "bg-rose-200/90 text-rose-950 shadow-2xs font-bold"
-                        : "text-[#5A3841] hover:text-[#281318] hover:bg-rose-100/60"
-                      : active
-                      ? "bg-amber-100 text-amber-950 dark:bg-amber-950/80 dark:text-amber-200 font-bold"
-                      : "text-stone-600 hover:text-stone-950 hover:bg-stone-100/70 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-stone-900"
-                  )}
-                  aria-current={active ? "page" : undefined}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-          </nav>
-        )}
-
-        {/* Right actions: Instagram subtle icon + clean WhatsApp CTA + mobile menu */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {igUrl && (
-            <a
-              href={igUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Instagram de ${meta.title}`}
-              className={cn(
-                "hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full transition-all duration-200 hover:scale-105",
-                isAfroBella
-                  ? "text-rose-900 hover:text-pink-600 hover:bg-rose-100/60"
-                  : "text-stone-600 dark:text-stone-400 hover:text-pink-600 dark:hover:text-pink-400 hover:bg-stone-100 dark:hover:bg-stone-900"
-              )}
-            >
-              <Instagram className="h-4 w-4 text-pink-600" />
-              <span className="hidden lg:inline">@{igHandle}</span>
-            </a>
-          )}
-
-          {waUrl && (
-            <a
-              href={waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={cn(
-                "group relative inline-flex items-center justify-center gap-2 rounded-full px-4 min-h-[42px] text-xs font-bold shadow-xs hover:shadow-md transition-all duration-300 hover:scale-105 active:scale-95",
-                isAfroBella
-                  ? "bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-emerald-500/25"
-                  : "bg-emerald-600 hover:bg-emerald-500 text-white"
-              )}
-            >
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-200 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-100" />
-              </span>
-              <MessageCircle className="h-3.5 w-3.5 shrink-0 transition-transform duration-300 group-hover:rotate-12" />
-              <span>WhatsApp</span>
-            </a>
-          )}
-
-          <TenantMobileMenu
-            nav={effectiveNav}
-            currentPath={currentPath}
-            homeHref={homeHref}
-            igUrl={igUrl}
-            igHandle={igHandle}
-          />
-        </div>
-      </div>
-    </header>
-  );
-}
-
-/**
- * Sticky Floating WhatsApp CTA for mobile & desktop.
- */
-export function FloatingWhatsAppCTA({ meta }: { meta: TenantMeta }) {
-  const url = whatsappLinkFor(meta, { greeting: true });
-  if (!url) return null;
-  const isAfroBella = meta.subdomain?.toLowerCase() === "afrobella";
-
-  return (
-    <aside
-      aria-label="Contacto directo por WhatsApp con el creador"
-      className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-40 sm:bottom-6 sm:right-6"
-    >
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`Conversar por WhatsApp con ${meta.title}`}
-        className={cn(
-          "group relative flex min-h-[48px] items-center gap-2.5 rounded-full px-4 py-3 text-white transition-all duration-300 hover:scale-105 active:scale-95 focus:outline-none focus:ring-2 focus:ring-offset-2",
-          isAfroBella
-            ? "bg-gradient-to-r from-[#381D23] to-[#A3324E] border border-[#E8D5CE]/30 shadow-[0_12px_28px_-6px_rgba(163,50,78,0.45)] focus:ring-[#A3324E]"
-            : "bg-emerald-600 hover:bg-emerald-500 shadow-[0_10px_25px_-5px_rgba(16,185,129,0.45)] focus:ring-emerald-500"
-        )}
-      >
-        <span className="relative flex h-2.5 w-2.5 shrink-0">
-          <span
-            className={cn(
-              "absolute inline-flex h-full w-full animate-ping rounded-full opacity-80",
-              isAfroBella ? "bg-emerald-300" : "bg-emerald-200"
-            )}
-          />
-          <span
-            className={cn(
-              "relative inline-flex h-2.5 w-2.5 rounded-full",
-              isAfroBella ? "bg-emerald-400" : "bg-emerald-100"
-            )}
-          />
-        </span>
-        <MessageCircle className="h-5 w-5 shrink-0 transition-transform duration-300 group-hover:rotate-12" />
-        <div className="flex flex-col text-left">
-          <span
-            className={cn(
-              "text-[10px] font-bold leading-none tracking-wider uppercase",
-              isAfroBella ? "text-rose-200" : "text-emerald-100"
-            )}
+      {/* Editorial Animated Mobile Navigation Drawer */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menú de navegación"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
+            className="fixed inset-0 z-50 bg-[#14110E]/60 md:hidden"
+            onClick={() => setMobileOpen(false)}
           >
-            {isAfroBella ? "Cali · En línea" : "En línea"}
-          </span>
-          <span className="text-xs font-bold leading-tight mt-0.5">
-            {isAfroBella ? "Chatear con Isabella" : "Escribir al taller"}
-          </span>
-        </div>
-      </a>
-    </aside>
+            <motion.div
+              initial={prefersReducedMotion ? { x: 0 } : { x: "100%" }}
+              animate={{ x: 0 }}
+              exit={prefersReducedMotion ? { x: 0 } : { x: "100%" }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="ml-auto flex h-full w-80 max-w-[86vw] flex-col justify-between bg-[#FAF8F4] px-6 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-[#191613] shadow-2xl"
+            >
+              <div>
+                <div className="flex items-center justify-between border-b border-[#E4DDD2] pb-4">
+                  <span className="font-display text-xl font-medium tracking-[-0.02em]">
+                    {meta.title}
+                  </span>
+                  <button
+                    ref={closeDrawerRef}
+                    type="button"
+                    onClick={() => setMobileOpen(false)}
+                    aria-label="Cerrar menú"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#E4DDD2] text-[#5C564E] transition-colors hover:bg-[#EFECE5] hover:text-[#191613] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A561D]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <nav aria-label="Menú móvil" className="mt-7 flex flex-col divide-y divide-[#ECE7DE]">
+                  {effectiveNav.map((item, idx) => {
+                    const isActive =
+                      item.href === "/" || item.href === homeHref
+                        ? activePath === "/" || activePath === homeHref
+                        : activePath.startsWith(item.href);
+
+                    return (
+                      <motion.div
+                        key={item.href}
+                        initial={prefersReducedMotion ? false : { opacity: 0, x: 14 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{
+                          duration: prefersReducedMotion ? 0 : 0.24,
+                          delay: prefersReducedMotion ? 0 : 0.05 + idx * 0.04,
+                          ease: ATELIER_EASE,
+                        }}
+                      >
+                        <Link
+                          href={item.href}
+                          onClick={() => setMobileOpen(false)}
+                          className={cn(
+                            "flex min-h-[54px] items-baseline justify-between gap-4 py-3 transition-colors active:translate-x-1",
+                            isActive
+                              ? "text-[#191613]"
+                              : "text-[#5C564E] hover:text-[#191613]"
+                          )}
+                        >
+                          <span className="flex items-baseline gap-3">
+                            <span className="font-mono text-xs tabular-nums text-[#8A561D]">
+                              0{idx + 1}.
+                            </span>
+                            <span
+                              className={cn(
+                                "font-display text-2xl tracking-[-0.01em]",
+                                isActive ? "font-medium italic text-[#191613]" : "font-normal"
+                              )}
+                            >
+                              {item.label}
+                            </span>
+                          </span>
+                          {isActive && (
+                            <span className="font-mono text-[11px] text-[#8A561D]">
+                              Actual
+                            </span>
+                          )}
+                        </Link>
+                      </motion.div>
+                    );
+                  })}
+                </nav>
+              </div>
+
+              <div className="space-y-4 border-t border-[#E4DDD2] pt-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    skipFocusRestoreRef.current = true;
+                    setMobileOpen(false);
+                    openBag();
+                  }}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#191613] px-5 py-2.5 text-xs font-semibold text-[#F7F5F0] transition-colors hover:bg-[#8A561D]"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  <span>
+                    Ver Mi Bolsa
+                    {totalCount > 0 ? ` (${totalCount})` : ""}
+                  </span>
+                </button>
+                <div className="text-xs text-[#5C564E]">
+                  <p className="font-medium text-[#191613]">Santa Rita · Santiago de Cali</p>
+                  <p className="mt-0.5">Tejido crochet 100% algodón colombiano</p>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 
 /**
- * Multi-column localized artisanal footer for every brand storefront.
+ * Redesigned Architectural Crochet Atelier Footer
  */
 export function TenantSiteFooter({ meta }: { meta: TenantMeta }) {
   const waUrl = whatsappLinkFor(meta, { greeting: true });
-  const igHandle = extractInstagramHandle(meta.briefAnswers?.redes?.instagram);
+  const igRaw = meta.briefAnswers?.redes?.instagram ?? meta.briefAnswers?.instagram;
+  const igHandle = extractInstagramHandle(igRaw);
   const igUrl = igHandle ? `https://instagram.com/${igHandle}` : null;
-  const tiktokHandle = extractTiktokHandle(meta.briefAnswers?.redes?.tiktok);
-  const tiktokUrl = tiktokHandle ? `https://tiktok.com/@${tiktokHandle}` : null;
-  const base = getTenantBasePath(meta);
   const nav = getDefaultTenantNav(meta);
-  const creador = (meta.briefAnswers?.creador as string) || null;
-  const metodosPago = Array.isArray(meta.briefAnswers?.metodosPago) && meta.briefAnswers.metodosPago.length > 0
-    ? (meta.briefAnswers.metodosPago as string[]).slice(0, 4).join(", ")
-    : "Nequi, Daviplata, Bancolombia o efectivo en bazares";
 
   return (
-    <footer className="border-t border-stone-200/80 bg-stone-950 text-stone-300 pt-12 pb-[max(5.5rem,calc(env(safe-area-inset-bottom)+4.5rem))] sm:pb-12 transition-colors">
-      <div className="container max-w-6xl px-4 sm:px-6">
-        <div className="grid gap-10 pb-10 border-b border-stone-800/80 md:grid-cols-12">
-          {/* Col 1: Brand summary & direct verified contacts */}
-          <div className="md:col-span-5 space-y-4">
-            <div className="flex items-center gap-3.5">
-              <TenantAvatar meta={meta} size="md" className="ring-1 ring-amber-500/40 shrink-0" />
-              <div>
-                <h3 className="font-display text-lg font-bold text-stone-50 leading-tight">
-                  {meta.title}
-                </h3>
-                <p className="text-xs text-stone-400 mt-0.5 flex items-center gap-1">
-                  <MapPin className="h-3 w-3 text-amber-500 shrink-0" />
-                  <span>{meta.ciudad || "Santiago de Cali"}, Valle del Cauca</span>
-                  {creador && <span className="text-stone-500">· Taller de {creador}</span>}
-                </p>
-              </div>
+    <footer className="relative overflow-hidden bg-[#14110E] text-[#D8D1C7]">
+      {/* Subtle espresso cable-knit wool surface underlay */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={WOOL_TEXTURE_ESPRESSO}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        className="pointer-events-none absolute inset-0 h-full w-full scale-[1.08] object-cover opacity-[0.22]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#14110E]/74 via-[#14110E]/82 to-[#14110E]/96"
+      />
+
+      <CrochetStitchDivider tone="dark" className="relative z-10 pt-1" />
+
+      <div className="relative z-10 mx-auto max-w-6xl px-5 pb-12 pt-14 sm:px-6 lg:px-8 lg:pt-16">
+        <div className="grid gap-12 border-b border-white/10 pb-12 md:grid-cols-12">
+          {/* Col 1: Atelier Brand & Direct Channels */}
+          <div className="space-y-5 md:col-span-5">
+            <div>
+              <Link
+                href="/"
+                className="font-display text-2xl font-normal tracking-[-0.02em] text-[#FAF7F2] transition-colors hover:text-[#E7C697]"
+              >
+                {meta.title}
+              </Link>
+              <p className="mt-2 text-xs text-[#B3ABA0]">
+                {meta.ciudad || "Santa Rita, Cali"} · Valle del Cauca, Colombia
+              </p>
             </div>
 
-            <p className="text-xs text-stone-400 leading-relaxed max-w-sm">
+            <p className="max-w-sm text-sm leading-relaxed text-[#C7BFB4]">
               {meta.description}
             </p>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-sm">
               {waUrl && (
                 <a
                   href={waUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="link-underline inline-flex items-center gap-1.5 min-h-[44px] py-2 font-semibold text-emerald-400 hover:text-emerald-300"
+                  className="atelier-link group inline-flex min-h-[44px] items-center gap-2 font-medium text-[#F0D2A3] transition-colors hover:text-[#FAF7F2]"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  <span>WhatsApp directo</span>
+                  <MessageCircle className="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:-translate-y-0.5" />
+                  <span>WhatsApp</span>
                 </a>
               )}
               {igUrl && (
@@ -495,45 +506,35 @@ export function TenantSiteFooter({ meta }: { meta: TenantMeta }) {
                   href={igUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="link-underline inline-flex items-center gap-1.5 min-h-[44px] py-2 font-medium text-stone-300 hover:text-pink-400"
+                  className="atelier-link group inline-flex min-h-[44px] items-center gap-2 font-medium text-[#DDD6CC] transition-colors hover:text-[#FAF7F2]"
                 >
-                  <Instagram className="h-3.5 w-3.5 text-pink-400" />
+                  <Instagram className="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:-translate-y-0.5" />
                   <span>@{igHandle}</span>
-                </a>
-              )}
-              {tiktokUrl && (
-                <a
-                  href={tiktokUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="link-underline inline-flex items-center gap-1.5 min-h-[44px] py-2 font-medium text-stone-300 hover:text-stone-100"
-                >
-                  <span>TikTok @{tiktokHandle}</span>
                 </a>
               )}
               {meta.email && !meta.email.endsWith(".test") && (
                 <a
                   href={`mailto:${meta.email}`}
-                  className="link-underline inline-flex items-center gap-1.5 min-h-[44px] py-2 font-medium text-stone-300 hover:text-amber-300"
+                  className="atelier-link group inline-flex min-h-[44px] items-center gap-2 font-medium text-[#DDD6CC] transition-colors hover:text-[#FAF7F2]"
                 >
-                  <Mail className="h-3.5 w-3.5 text-amber-400" />
-                  <span>{meta.email}</span>
+                  <Mail className="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:-translate-y-0.5" />
+                  <span>Correo</span>
                 </a>
               )}
             </div>
           </div>
 
-          {/* Col 2: Navigation across multi-pages */}
+          {/* Col 2: Site Navigation */}
           <div className="md:col-span-3">
-            <h4 className="text-[11px] font-bold uppercase tracking-[0.18em] text-stone-500 mb-3">
-              Navegación del Taller
-            </h4>
-            <ul className="space-y-0.5 text-sm">
+            <h3 className="text-xs font-semibold tracking-[0.12em] text-[#B3ABA0]">
+              Mapa del Taller
+            </h3>
+            <ul className="mt-4 space-y-1 text-sm">
               {nav.map((item) => (
                 <li key={item.href}>
                   <Link
                     href={item.href}
-                    className="link-underline inline-flex items-center min-h-[44px] min-w-[44px] text-stone-300 hover:text-stone-50 py-2"
+                    className="atelier-link inline-flex min-h-[44px] items-center text-[#DDD6CC] transition-colors hover:text-[#FAF7F2]"
                   >
                     {item.label}
                   </Link>
@@ -542,84 +543,46 @@ export function TenantSiteFooter({ meta }: { meta: TenantMeta }) {
             </ul>
           </div>
 
-          {/* Col 3: Cali logistics & platform alliance */}
-          <div className="md:col-span-4 space-y-3 text-xs text-stone-400 leading-relaxed">
-            <h4 className="text-[11px] font-bold uppercase tracking-[0.18em] text-stone-500">
-              Entregas y Pagos en Cali
-            </h4>
-            <p>
-              Domicilios express el mismo día en Santiago de Cali y despachos asegurados a toda Colombia vía Inter Rapidísimo y Servientrega.
+          {/* Col 3: Shipping & Payments */}
+          <div className="space-y-4 md:col-span-4">
+            <h3 className="text-xs font-semibold tracking-[0.12em] text-[#B3ABA0]">
+              Entregas y Encargos
+            </h3>
+            <p className="text-sm leading-relaxed text-[#C7BFB4]">
+              Domicilios el mismo día en Santiago de Cali para piezas listas y envíos nacionales asegurados a toda Colombia.
             </p>
-            <p className="text-stone-300 font-medium">
-              Pagos directos al creador sin intermediarios: {metodosPago}.
+            <p className="text-sm text-[#EFE9DF]">
+              Pagos directos al taller: Nequi, Daviplata, Bancolombia y efectivo en bazares.
             </p>
-            <div className="pt-2 border-t border-stone-800/80 flex items-center justify-between">
-              <span className="text-[11px] text-stone-400">Vitrina certificada:</span>
-              <Link
+            <div className="pt-2 text-xs text-[#B3ABA0]">
+              Vitrina miembro de{" "}
+              <a
                 href="https://gatocolectivo.com"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="link-underline font-semibold text-amber-400 hover:text-amber-300 text-xs inline-flex items-center min-h-[44px] py-2 px-1"
+                className="atelier-link font-medium text-[#F0D2A3] hover:text-[#FAF7F2]"
               >
-                El Gato Colectivo · Cali
-              </Link>
+                El Gato Colectivo
+              </a>
             </div>
           </div>
         </div>
 
-        {/* Bottom bar */}
-        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-stone-500">
-          <p>
-            © {new Date().getFullYear()} {meta.title} · Santiago de Cali, Colombia.
-          </p>
-          <div className="flex items-center gap-1.5 text-stone-400 text-[11px]">
-            <span>Hecho a mano con</span>
-            <Heart className="h-3 w-3 text-amber-500 fill-amber-500 inline" />
-            <span>en el Valle del Cauca</span>
-          </div>
+        {/* Quiet Bottom Bar */}
+        <div className="flex flex-col items-start justify-between gap-3 pt-7 text-xs text-[#A39B90] sm:flex-row sm:items-center">
+          <p>© {new Date().getFullYear()} {meta.title}. Todos los derechos reservados.</p>
+          <p>Tejido a mano en Santiago de Cali · Algodón 100% colombiano</p>
         </div>
       </div>
     </footer>
   );
 }
 
-export function HeroWhatsAppCTA({
-  meta,
-  className = "",
-  label = "Conversar con el creador",
-}: {
-  meta: TenantMeta;
-  className?: string;
-  label?: string;
-}) {
-  const url = whatsappLinkFor(meta, { greeting: true });
-  if (!url) return null;
-
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cn(
-        "group relative inline-flex items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 px-6 py-3.5 sm:px-8 sm:py-4 font-semibold text-white shadow-[0_10px_25px_-5px_rgba(16,185,129,0.35)] transition-all duration-300 hover:scale-[1.02] hover:bg-emerald-500 active:scale-[0.98]",
-        className
-      )}
-    >
-      <span className="relative flex h-2.5 w-2.5">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-200 opacity-75" />
-        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-100" />
-      </span>
-      <MessageCircle className="h-5 w-5 transition-transform duration-300 group-hover:rotate-12" />
-      <span className="text-sm sm:text-base tracking-wide font-bold">{label}</span>
-    </a>
-  );
-}
-
 export function TenantShell({
   meta,
   nav,
-  currentPath = "/",
-  hideFloatingWhatsApp = false,
+  currentPath,
+  overlayHero,
   hideHeader = false,
   hideFooter = false,
   children,
@@ -627,27 +590,33 @@ export function TenantShell({
   meta: TenantMeta;
   nav?: NavItem[];
   currentPath?: string;
+  overlayHero?: boolean;
   hideFloatingWhatsApp?: boolean;
   hideHeader?: boolean;
   hideFooter?: boolean;
   children: React.ReactNode;
 }) {
-  const isAfroBella = meta.subdomain?.toLowerCase() === "afrobella";
+  const pathname = usePathname();
+  const resolvedPath = currentPath ?? pathname ?? "/";
+  const homeHref = getTenantBasePath(meta) || "/";
+  const isHeroOverlay =
+    overlayHero ?? (resolvedPath === "/" || resolvedPath === homeHref);
 
   return (
-    <div
-      className={cn(
-        "tenant-body min-h-screen text-stone-900 selection:bg-amber-200 selection:text-amber-950 dark:bg-stone-950 dark:text-stone-100 flex flex-col antialiased",
-        isAfroBella ? "bg-[#FAF5EF]" : "bg-[#FAF7F2]"
+    <div className="flex min-h-screen flex-col bg-[#F7F5F0] text-[#191613] antialiased">
+      <AtelierScrollThread />
+      {!hideHeader && (
+        <TenantSiteHeader
+          meta={meta}
+          nav={nav}
+          currentPath={currentPath}
+          overlayHero={isHeroOverlay}
+        />
       )}
-    >
-      {isAfroBella && <AfroBellaScrollProgress />}
-      {!hideHeader && <TenantSiteHeader meta={meta} nav={nav} currentPath={currentPath} />}
       <main id="main" tabIndex={-1} className="flex-1">
         {children}
       </main>
       {!hideFooter && <TenantSiteFooter meta={meta} />}
-      {!hideFloatingWhatsApp && !isAfroBella && <FloatingWhatsAppCTA meta={meta} />}
     </div>
   );
 }
